@@ -202,8 +202,9 @@ fn composite(
             // Blurred, the window's art reads as its average.
             let mean = mean(&window);
             let under = channels(mean);
+            let opacity = glass.opacity_of(surface);
             vec![argb(std::array::from_fn(|channel| {
-                under[channel] * (1.0 - glass.opacity) + ground[channel] * glass.opacity
+                under[channel] * (1.0 - opacity) + ground[channel] * opacity
             }))]
         }
         None => vec![ground],

@@ -290,6 +290,8 @@ impl Overlay {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Glass {
     pub surfaces: Vec<ArtSurface>,
+    /// Opacity of single panes, over `opacity`.
+    pub opacities: BTreeMap<ArtSurface, f32>,
     pub blur: f32,
     /// How much of the pane's own ground covers the art, 0 to 1.
     pub opacity: f32,
@@ -304,6 +306,16 @@ pub struct Glass {
     pub radius: f32,
     /// A crisp line around each pane, outside its inset: ARGB and width.
     pub rim: Option<(u32, f32)>,
+}
+
+impl Glass {
+    /// A pane's opacity: its own if the theme gives one, else `opacity`.
+    pub fn opacity_of(&self, surface: ArtSurface) -> f32 {
+        self.opacities
+            .get(&surface)
+            .copied()
+            .unwrap_or(self.opacity)
+    }
 }
 
 closed! {
@@ -1053,6 +1065,7 @@ fn read_glass(value: &Value, place: &str, notes: &mut Vec<String>) -> Result<Gla
     let fields = object(value, place)?;
     let mut glass = Glass {
         surfaces: vec![ArtSurface::Sidebar, ArtSurface::Chat],
+        opacities: BTreeMap::new(),
         blur: 16.0,
         opacity: 0.6,
         highlight: None,
@@ -1095,6 +1108,16 @@ fn read_glass(value: &Value, place: &str, notes: &mut Vec<String>) -> Result<Gla
                     glass.surfaces.push(surface);
                 }
             }
+            "opacities" => {
+                for (name, value) in object(value, &here)? {
+                    let at = format!("{here}.{name}");
+                    let surface = ArtSurface::read(name)
+                        .ok_or_else(|| Error(format!("\"{at}\": unknown surface \"{name}\"")))?;
+                    glass
+                        .opacities
+                        .insert(surface, number(value, &at, (0.0, 1.0))?);
+                }
+            }
             "blur" => glass.blur = number(value, &here, (0.0, 64.0))?,
             "opacity" => glass.opacity = number(value, &here, (0.0, 1.0))?,
             "highlight" => glass.highlight = Some(colour_at(value, &here)?),
@@ -1125,6 +1148,16 @@ fn read_glass(value: &Value, place: &str, notes: &mut Vec<String>) -> Result<Gla
             _ => notes.push(format!("\"{here}\" isn't something glass takes; ignored")),
         }
     }
+    glass.opacities.retain(|surface, _| {
+        let glass_pane = glass.surfaces.contains(surface);
+        if !glass_pane {
+            let name = surface.name();
+            notes.push(format!(
+                "\"{place}.opacities.{name}\": {name} isn't a glass surface here; ignored"
+            ));
+        }
+        glass_pane
+    });
     Ok(glass)
 }
 
@@ -1399,6 +1432,154 @@ mod tests {
             vec![ArtSurface::Account, ArtSurface::Chat]
         );
         assert_eq!(ArtSurface::Account.ground(), "account");
+    }
+
+    #[test]
+    fn glass_opacities_override_the_default_and_fall_back() {
+        let glass = art(r#"{ "glass": {
+                "surfaces": ["chat", "sidebar", "account"],
+                "opacity": 0.7,
+                "opacities": { "chat": 0.5, "account": 0.4, "panel": 0.55 }
+            } }"#)
+        .unwrap()
+        .glass
+        .unwrap();
+        assert_eq!(glass.opacity_of(ArtSurface::Chat), 0.5);
+        assert_eq!(glass.opacity_of(ArtSurface::Account), 0.55);
+        assert_eq!(glass.opacity_of(ArtSurface::Sidebar), 0.7);
+        assert_eq!(glass.opacities.len(), 2);
+    }
+
+    #[test]
+    fn glass_opacities_validate_names_and_values() {
+        assert!(art(r#"{ "glass": { "opacities": { "chat": 1.5 } } }"#).is_err());
+        assert!(art(r#"{ "glass": { "opacities": { "chatty": 0.5 } } }"#).is_err());
+    }
+
+    #[test]
+    fn glass_opacity_for_an_unlisted_surface_is_ignored_with_a_note() {
+        let value =
+            serde_json::from_str(r#"{ "surfaces": ["chat"], "opacities": { "sidebar": 0.5 } }"#)
+                .unwrap();
+        let mut notes = Vec::new();
+        let glass = read_glass(&value, "art.glass", &mut notes).unwrap();
+        assert!(glass.opacities.is_empty());
+        assert_eq!(
+            notes,
+            vec!["\"art.glass.opacities.sidebar\": sidebar isn't a glass surface here; ignored"]
+        );
+    }
+
+    #[test]
+    fn glass_without_opacities_uses_the_shared_opacity_for_every_surface() {
+        let glass = art(r#"{ "glass": { "opacity": 0.37 } }"#)
+            .unwrap()
+            .glass
+            .unwrap();
+        assert!(glass.opacities.is_empty());
+        for &surface in ArtSurface::ALL {
+            assert_eq!(glass.opacity_of(surface), 0.37);
+        }
+    }
+
+    #[test]
+    fn glass_opacity_accepts_both_endpoints_and_rejects_values_outside_them() {
+        let glass = art(r#"{ "glass": {
+                "surfaces": ["chat", "sidebar"],
+                "opacities": { "chat": 0.0, "sidebar": 1.0 }
+            } }"#)
+        .unwrap()
+        .glass
+        .unwrap();
+        assert_eq!(glass.opacity_of(ArtSurface::Chat), 0.0);
+        assert_eq!(glass.opacity_of(ArtSurface::Sidebar), 1.0);
+        assert!(art(r#"{ "glass": { "opacities": { "chat": -0.1 } } }"#).is_err());
+        assert!(art(r#"{ "glass": { "opacities": { "chat": 1.01 } } }"#).is_err());
+    }
+
+    #[test]
+    fn glass_opacities_must_be_an_object_of_numbers() {
+        assert!(art(r#"{ "glass": { "opacities": [0.5] } }"#).is_err());
+        assert!(art(r#"{ "glass": { "opacities": 0.5 } }"#).is_err());
+        assert!(art(r#"{ "glass": { "opacities": { "chat": "0.5" } } }"#).is_err());
+    }
+
+    #[test]
+    fn glass_opacities_are_filtered_after_surfaces_are_read() {
+        let value = serde_json::from_str(
+            r#"{ "opacities": { "chat": 0.4, "sidebar": 0.6 }, "surfaces": ["chat"] }"#,
+        )
+        .unwrap();
+        let mut notes = Vec::new();
+        let glass = read_glass(&value, "art.glass", &mut notes).unwrap();
+        assert_eq!(glass.opacity_of(ArtSurface::Chat), 0.4);
+        assert!(!notes.iter().any(|note| note.contains(".opacities.chat")));
+        assert_eq!(
+            notes,
+            vec!["\"art.glass.opacities.sidebar\": sidebar isn't a glass surface here; ignored"]
+        );
+    }
+
+    #[test]
+    fn glass_panel_opacity_takes_precedence_over_account() {
+        let panel_then_account = art(r#"{ "glass": {
+                "surfaces": ["account"],
+                "opacities": { "panel": 0.2, "account": 0.8 }
+            } }"#)
+        .unwrap()
+        .glass
+        .unwrap();
+        let account_then_panel = art(r#"{ "glass": {
+                "surfaces": ["account"],
+                "opacities": { "account": 0.8, "panel": 0.2 }
+            } }"#)
+        .unwrap()
+        .glass
+        .unwrap();
+        assert_eq!(panel_then_account.opacities.len(), 1);
+        assert_eq!(account_then_panel.opacities.len(), 1);
+        assert_eq!(panel_then_account.opacity_of(ArtSurface::Account), 0.2);
+        assert_eq!(account_then_panel.opacity_of(ArtSurface::Account), 0.2);
+    }
+
+    #[test]
+    fn multiple_unlisted_glass_opacities_are_dropped_with_notes() {
+        let value = serde_json::from_str(
+            r#"{ "surfaces": ["chat"], "opacities": { "sidebar": 0.5, "members": 0.7 } }"#,
+        )
+        .unwrap();
+        let mut notes = Vec::new();
+        let glass = read_glass(&value, "art.glass", &mut notes).unwrap();
+        assert!(glass.opacities.is_empty());
+        assert_eq!(
+            notes,
+            vec![
+                "\"art.glass.opacities.sidebar\": sidebar isn't a glass surface here; ignored",
+                "\"art.glass.opacities.members\": members isn't a glass surface here; ignored"
+            ]
+        );
+    }
+
+    #[test]
+    fn tooltip_glass_uses_its_own_opacity() {
+        let glass = art(r#"{ "glass": {
+                "surfaces": ["tooltip"],
+                "opacity": 0.7,
+                "opacities": { "tooltip": 0.35 }
+            } }"#)
+        .unwrap()
+        .glass
+        .unwrap();
+        assert_eq!(glass.opacity_of(ArtSurface::Tooltip), 0.35);
+    }
+
+    #[test]
+    fn unknown_glass_opacity_names_report_their_place() {
+        let error = match art(r#"{ "glass": { "opacities": { "chatty": 0.5 } } }"#) {
+            Ok(_) => panic!("unknown surface name should fail"),
+            Err(error) => error,
+        };
+        assert!(error.to_string().contains("art.glass.opacities.chatty"));
     }
 
     #[test]

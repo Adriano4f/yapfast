@@ -3860,7 +3860,7 @@ fn tooltip_surface(
         Some(TooltipGlass {
             blurred: pane.blurred.clone(),
             ground: argb(pane.ground(ArtSurface::Tooltip)),
-            opacity: s.opacity,
+            opacity: s.opacity_of(ArtSurface::Tooltip),
             radius: s.radius,
             rim: s.rim.map(|(c, w)| (argb(c), w)),
             highlight: s.highlight.map(argb),
@@ -5319,7 +5319,14 @@ mod tests {
                     "mention-chip": "#223344",
                     "scrim": "#010203"
                 },
-                "art": { "surfaces": { "tooltip": { "texture": "paper", "reserve": { "left": 8, "right": 8 } } } },
+                "art": {
+                    "surfaces": { "tooltip": { "texture": "paper", "reserve": { "left": 8, "right": 8 } } },
+                    "glass": {
+                        "surfaces": ["tooltip"],
+                        "opacity": 0.7,
+                        "opacities": { "tooltip": 0.35 }
+                    }
+                },
                 "motion": { "unfocused": "still" },
                 "variants": { "dark": { "base": "yap" } }
             }"##,
@@ -5346,6 +5353,12 @@ mod tests {
             yapfast_iced_kit::theme::Unfocused::Still
         );
         assert!(shown.tooltip_surface().is_some());
+        assert_eq!(
+            shown
+                .tooltip_surface()
+                .and_then(|surface| surface.glass.as_ref().map(|glass| glass.opacity)),
+            Some(0.35)
+        );
         assert_eq!(
             shown.tooltip_surface().and_then(|t| t.reserve),
             Some([0.0, 8.0, 0.0, 8.0])
