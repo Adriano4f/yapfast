@@ -2226,6 +2226,7 @@ fn draw(
 
 struct Glass<'a> {
     pane: &'a GlassPane,
+    surface: ArtSurface,
     /// The surface's ground as the theme paints it (a colour or a
     /// gradient), which Slint lays over the blur at the glass's opacity.
     ground: Background,
@@ -2268,7 +2269,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for Glass<'_> {
             &self.pane.blurred,
             &crate::widgets::GlassLook {
                 ground: self.ground,
-                opacity: style.opacity,
+                opacity: style.opacity_of(self.surface),
                 radii: if self.own {
                     [self.radius; 4]
                 } else {
@@ -3853,6 +3854,7 @@ pub fn surface<'a>(
     if let Some(pane) = glass.filter(|_| under.glass) {
         decorated = decorated.push_under(Glass {
             pane,
+            surface,
             ground: ctx.look.theme.surface_paint(surface.ground()),
             own: false,
             radius: corner_radius(ctx, surface),
@@ -3892,6 +3894,7 @@ pub fn pane<'a>(
         Some((surface, glass)) => iced::widget::stack![
             Glass {
                 pane: glass,
+                surface,
                 ground: ctx.look.theme.surface_paint(surface.ground()),
                 own: false,
                 radius,
@@ -3944,6 +3947,7 @@ pub fn glass_under<'a>(
     Some(
         Glass {
             pane,
+            surface,
             ground: ctx.look.theme.surface_paint(surface.ground()),
             radius,
             own: true,

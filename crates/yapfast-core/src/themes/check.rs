@@ -2036,6 +2036,44 @@ mod tests {
     }
 
     #[test]
+    fn glass_contrast_uses_each_panes_opacity() {
+        let manifest = with_options(
+            r#""art": {
+                "surfaces": { "window": { "image": "art/white.png" } },
+                "glass": {
+                    "surfaces": ["chat", "sidebar"],
+                    "opacity": 1,
+                    "opacities": { "chat": 0 }
+                }
+            }"#,
+        );
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 255, 255, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut files = files(&manifest);
+        files.files.insert(PathBuf::from("art/white.png"), png);
+
+        let report = check(&files, Strictness::Install);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| error.contains("text on the chat art")),
+            "{:?}",
+            report.errors
+        );
+        assert!(
+            !report
+                .errors
+                .iter()
+                .any(|error| error.contains("text on the sidebar art")),
+            "{:?}",
+            report.errors
+        );
+    }
+
+    #[test]
     fn a_named_picture_has_to_be_there() {
         let manifest = PLUM.replace(
             r##""colours": { "chat": "#2a1a3a" }"##,
