@@ -119,6 +119,22 @@ pub struct GlassLook {
     pub inset: Option<(Color, f32)>,
 }
 
+impl GlassLook {
+    /// The pane's corner radii, limited to half its shorter side.
+    pub fn clamped_border_radius(&self, pane: Rectangle) -> iced::border::Radius {
+        let most = pane.width.min(pane.height).max(0.0) / 2.0;
+        border_radius(self.radii.map(|radius| radius.clamp(0.0, most)))
+    }
+
+    /// Whether the pane's ground fully covers its art.
+    pub fn ground_is_opaque(&self) -> bool {
+        match self.ground {
+            iced::Background::Color(colour) => self.opacity * colour.a >= 1.0,
+            iced::Background::Gradient(_) => false,
+        }
+    }
+}
+
 thread_local! {
     /// The pane being drawn, and its corners' radius: the Slint build
     /// clips each pane to its rounded rectangle, so a surface inside one
@@ -176,18 +192,28 @@ pub fn draw_glass(renderer: &mut Renderer, pane: Rectangle, art: &BlurredWindow,
     if pane.width <= 0.0 || pane.height <= 0.0 {
         return;
     }
-    let most = pane.width.min(pane.height) / 2.0;
-    let radii = look.radii.map(|radius| radius.clamp(0.0, most));
-    let radius = border_radius(radii);
     // Only the art under this pane, cut to it and rounded like it: the whole
     // window's art drawn here would cover every pane drawn before this one.
-    let opaque = match look.ground {
-        iced::Background::Color(colour) => look.opacity * colour.a >= 1.0,
-        iced::Background::Gradient(_) => false,
-    };
-    if !opaque && let Some(handle) = art.under(pane) {
-        draw_picture(renderer, &handle, pane, radii, 1.0);
+    if !look.ground_is_opaque()
+        && let Some(handle) = art.under(pane)
+    {
+        draw_picture(
+            renderer,
+            &handle,
+            pane,
+            look.clamped_border_radius(pane).into(),
+            1.0,
+        );
     }
+    finish_glass(renderer, pane, look);
+}
+
+/// Draws a glass pane's ground and edges over art already drawn in `pane`.
+pub fn finish_glass(renderer: &mut Renderer, pane: Rectangle, look: &GlassLook) {
+    if pane.width <= 0.0 || pane.height <= 0.0 {
+        return;
+    }
+    let radius = look.clamped_border_radius(pane);
     // Within one layer quads draw before pictures, so the ground and the
     // edges go in a layer of their own, over the art.
     renderer.with_layer(pane, |renderer| {
@@ -202,7 +228,7 @@ pub fn draw_glass(renderer: &mut Renderer, pane: Rectangle, art: &BlurredWindow,
             },
             look.ground.scale_alpha(look.opacity.clamp(0.0, 1.0)),
         );
-        draw_edges(renderer, pane, radii, look);
+        draw_edges(renderer, pane, radius, look);
     });
 }
 
@@ -213,13 +239,17 @@ pub fn draw_frost_edges(renderer: &mut Renderer, pane: Rectangle, look: &GlassLo
     if pane.width <= 0.0 || pane.height <= 0.0 {
         return;
     }
-    let most = pane.width.min(pane.height) / 2.0;
-    let radii = look.radii.map(|radius| radius.clamp(0.0, most));
-    renderer.with_layer(pane, |renderer| draw_edges(renderer, pane, radii, look));
+    let radius = look.clamped_border_radius(pane);
+    renderer.with_layer(pane, |renderer| draw_edges(renderer, pane, radius, look));
 }
 
-fn draw_edges(renderer: &mut Renderer, pane: Rectangle, radii: [f32; 4], look: &GlassLook) {
-    let radius = border_radius(radii);
+fn draw_edges(
+    renderer: &mut Renderer,
+    pane: Rectangle,
+    radius: iced::border::Radius,
+    look: &GlassLook,
+) {
+    let radii: [f32; 4] = radius.into();
     let rim_width = look.rim.map_or(0.0, |(_, width)| width.max(0.0));
     let inner = Rectangle::new(
         pane.position() + Vector::new(rim_width, rim_width),
@@ -440,6 +470,21 @@ fn corner_ring(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_corners_clamp_to_half_the_shorter_side_in_picture_order() {
+        let look = GlassLook {
+            ground: Color::TRANSPARENT.into(),
+            opacity: 0.5,
+            radii: [-3.0, 4.0, 20.0, 6.0],
+            rim: None,
+            highlight: None,
+            inset: None,
+        };
+        let pane = Rectangle::new(Point::ORIGIN, Size::new(32.0, 16.0));
+        let radii: [f32; 4] = look.clamped_border_radius(pane).into();
+        assert_eq!(radii, [0.0, 4.0, 8.0, 6.0]);
+    }
 
     #[test]
     fn a_pane_cuts_only_the_art_under_it_and_keeps_the_cut() {

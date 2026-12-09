@@ -121,7 +121,9 @@ pub use self::{
     cosmetic::*,
     drag::*,
     fold::*,
-    glass::{BlurredWindow, GlassLook, Pane, draw_frost_edges, draw_glass, pane_radii},
+    glass::{
+        BlurredWindow, GlassLook, Pane, draw_frost_edges, draw_glass, finish_glass, pane_radii,
+    },
     layers::*,
     live::*,
     picture::*,

@@ -211,17 +211,20 @@ renderer two whole-window draws, so it holds still there (as on Balanced) and
 moves on the GPU. Ambient and
 theme-applied, sent-message and reaction particles draw at their declared
 depth; Light, Reduce motion and heavy-effect rules keep them still or omit
-them. Glass surfaces use one reduced, preblurred copy of the resolved window
-art and the package's ground, rim, highlight, gap and radius settings. This is
-fake glass, not live backdrop blur. Each pane draws only
-the piece of the blurred art under it, cut once and kept while the pane stays
-put, rounded like the pane, with its ground, inset and highlight gradients and
-rim above it. A glass `gap` floats the navigation and the conversation that far
+them. Glass shows the window's art, not a live backdrop blur. With positive
+`blur`, each pane uses the piece under it from one reduced, preblurred copy
+of the window art. The piece is cut once and kept while the pane stays put.
+With `blur: 0`, panes draw the window's own pictures at full resolution,
+clipped to their rounded bounds, without a backing copy. Tooltips still use
+a reduced backing, even at zero blur. Resizing the window keeps sharp
+pictures aligned to its current bounds and rebakes the backing when one is
+needed. Each pane draws its ground, inset and highlight gradients and rim
+above the art. A glass `gap` floats the navigation and the conversation that far
 apart and from the window's edge over the window's art; each is one rounded
-pane whose surfaces round only the corners they share with it, and a glass account card floats `gap` inside the navigation's foot. The
-art is rebaked after the window resizes so panes stay aligned to the current
-window pixels. Glass `opacities` gives individual panes their own values from
-0 to 1, for example `"opacities": { "chat": 0.5, "composer": 0.6 }`. Panes
+pane whose surfaces round only the corners they share with it, and a glass
+account card floats `gap` inside the navigation's foot. Glass `opacities`
+gives individual panes their own values from 0 to 1, for example
+`"opacities": { "chat": 0.5, "composer": 0.6 }`. Panes
 without an override use the shared `opacity`. Unknown surface names are
 errors; known names not listed in the glass `surfaces` are ignored with a
 note. `panel` is an alias for `account`. If both names appear in `opacities`,
