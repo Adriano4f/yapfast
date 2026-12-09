@@ -1905,7 +1905,6 @@ impl<M> Widget<M, Theme, iced::Renderer> for Art<'_> {
                 } else {
                     Vector::new(0.0, 0.0)
                 };
-                let source = Size::new(art.width.max(1) as f32, art.height.max(1) as f32);
                 if art.layer.fit == Fit::Tile {
                     // On a surface with round corners a still tiling is
                     // laid out once at the surface's size and drawn as one
@@ -1939,56 +1938,14 @@ impl<M> Widget<M, Theme, iced::Renderer> for Art<'_> {
                         );
                         continue;
                     }
-                    // The layer's `scale` sizes each tile, as in Slint.
-                    let tile = source * art.layer.scale.clamp(0.25, 4.0);
-                    let start = Point::new(
-                        bounds.x - ((bounds.x - drift.x).rem_euclid(tile.width)),
-                        bounds.y - ((bounds.y - drift.y).rem_euclid(tile.height)),
-                    );
-                    let across = (bounds.width / tile.width).ceil() as usize + 2;
-                    let down = (bounds.height / tile.height).ceil() as usize + 2;
-                    for y in 0..down.min(128) {
-                        for x in 0..across.min(128) {
-                            draw(
-                                renderer,
-                                art,
-                                Rectangle::new(
-                                    start
-                                        + Vector::new(
-                                            x as f32 * tile.width,
-                                            y as f32 * tile.height,
-                                        ),
-                                    tile,
-                                ),
-                                elapsed,
-                                runs,
-                                [0.0; 4],
-                            );
-                        }
+                    for picture in picture_rectangles(art, bounds, drift) {
+                        draw(renderer, art, picture, picture, elapsed, runs, [0.0; 4]);
                     }
                     continue;
                 }
-                let size = if let Some((width, height)) = art.layer.size {
-                    Size::new(width, height)
-                } else {
-                    match art.layer.fit {
-                        Fit::Stretch => bounds.size(),
-                        Fit::Contain => {
-                            source
-                                * (bounds.width / source.width).min(bounds.height / source.height)
-                        }
-                        Fit::Cover => {
-                            source
-                                * (bounds.width / source.width).max(bounds.height / source.height)
-                        }
-                        Fit::Tile => unreachable!(),
-                    }
+                let Some(at) = picture_rectangles(art, bounds, drift).next() else {
+                    continue;
                 };
-                let position = Point::new(
-                    bounds.x + (bounds.width - size.width) * art.layer.position.0,
-                    bounds.y + (bounds.height - size.height) * art.layer.position.1,
-                ) + drift;
-                let at = Rectangle::new(position, size);
                 // A picture that covers the surface exactly takes its
                 // corners, as Slint's clip to the rounded surface does.
                 let fills = (at.x - bounds.x).abs() < 0.5
@@ -2033,7 +1990,7 @@ impl<M> Widget<M, Theme, iced::Renderer> for Art<'_> {
                     continue;
                 }
                 let radii = if fills { radii } else { [0.0; 4] };
-                draw(renderer, art, at, elapsed, runs, radii);
+                draw(renderer, art, at, at, elapsed, runs, radii);
             }
         });
         if pins == Pins::Without {
@@ -2107,6 +2064,69 @@ impl<M> Widget<M, Theme, iced::Renderer> for Art<'_> {
     }
 }
 
+/// The picture rectangles a layer uses over `bounds`, in its tile grid or
+/// at its fit and position, shifted by `drift`.
+fn picture_rectangles(
+    art: &ArtLayer,
+    bounds: Rectangle,
+    drift: Vector,
+) -> impl Iterator<Item = Rectangle> {
+    let source = Size::new(art.width.max(1) as f32, art.height.max(1) as f32);
+    let fit = art.layer.fit;
+    let size = art.layer.size;
+    let position = art.layer.position;
+    let grid = if fit == Fit::Tile {
+        // The layer's `scale` sizes each tile, as in Slint.
+        let tile = source * art.layer.scale.clamp(0.25, 4.0);
+        let start = Point::new(
+            bounds.x - ((bounds.x - drift.x).rem_euclid(tile.width)),
+            bounds.y - ((bounds.y - drift.y).rem_euclid(tile.height)),
+        );
+        let across = ((bounds.width / tile.width).ceil() as usize + 2).min(128);
+        let down = ((bounds.height / tile.height).ceil() as usize + 2).min(128);
+        Some((start, tile, across, down))
+    } else {
+        None
+    };
+    let single = if fit == Fit::Tile {
+        None
+    } else {
+        let size = if let Some((width, height)) = size {
+            Size::new(width, height)
+        } else {
+            match fit {
+                Fit::Stretch => bounds.size(),
+                Fit::Contain => {
+                    source * (bounds.width / source.width).min(bounds.height / source.height)
+                }
+                Fit::Cover => {
+                    source * (bounds.width / source.width).max(bounds.height / source.height)
+                }
+                Fit::Tile => unreachable!(),
+            }
+        };
+        Some(Rectangle::new(
+            Point::new(
+                bounds.x + (bounds.width - size.width) * position.0,
+                bounds.y + (bounds.height - size.height) * position.1,
+            ) + drift,
+            size,
+        ))
+    };
+    single
+        .into_iter()
+        .chain(grid.into_iter().flat_map(|(start, tile, across, down)| {
+            (0..down).flat_map(move |y| {
+                (0..across).map(move |x| {
+                    Rectangle::new(
+                        start + Vector::new(x as f32 * tile.width, y as f32 * tile.height),
+                        tile,
+                    )
+                })
+            })
+        }))
+}
+
 /// Tiled pictures made, by picture, size and tile.
 type TiledCache =
     std::collections::HashMap<(u64, u32, u32, u32, u32), iced::advanced::image::Handle>;
@@ -2178,6 +2198,7 @@ fn draw(
     renderer: &mut iced::Renderer,
     art: &ArtLayer,
     bounds: Rectangle,
+    clip: Rectangle,
     elapsed: f32,
     runs: bool,
     radii: [f32; 4],
@@ -2188,7 +2209,7 @@ fn draw(
         .map_or(1000.0, |frames| frames.period)
         .max(1.0);
     // A sprite sheet shows its frame by drawing the whole sheet, placed so
-    // that frame lies on `bounds`, clipped to them: one picture throughout.
+    // that frame lies on `bounds`, clipped to `clip`: one picture throughout.
     if runs && let Some((sheet, columns, rows, count)) = &art.sheet {
         use iced::advanced::image::Renderer as _;
         let index = (elapsed * 1000.0 / period * *count as f32).floor() as u32 % (*count).max(1);
@@ -2210,7 +2231,7 @@ fn draw(
                 snap: true,
             },
             whole,
-            bounds,
+            clip,
         );
         return;
     }
@@ -2221,15 +2242,17 @@ fn draw(
     } else {
         &art.handle
     };
-    crate::widgets::draw_picture(renderer, handle, bounds, radii, art.layer.opacity);
+    crate::widgets::draw_picture_in(renderer, handle, bounds, clip, radii, art.layer.opacity);
 }
 
 struct Glass<'a> {
     pane: &'a GlassPane,
     surface: ArtSurface,
+    window: &'a [ArtLayer],
     /// The surface's ground as the theme paints it (a colour or a
     /// gradient), which Slint lays over the blur at the glass's opacity.
     ground: Background,
+    window_ground: Background,
     /// Its corners when it floats on its own; inside a pane it rounds only
     /// the pane's corners.
     radius: f32,
@@ -2261,29 +2284,63 @@ impl<M> Widget<M, Theme, iced::Renderer> for Glass<'_> {
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
+        use iced::advanced::Renderer as _;
+
         let style = &self.pane.style;
         let bounds = layout.bounds();
-        crate::widgets::draw_glass(
-            renderer,
-            bounds,
-            &self.pane.blurred,
-            &crate::widgets::GlassLook {
-                ground: self.ground,
-                opacity: style.opacity_of(self.surface),
-                radii: if self.own {
-                    [self.radius; 4]
-                } else {
-                    crate::widgets::pane_radii(bounds, self.radius)
-                },
-                rim: style
-                    .rim
-                    .map(|(colour, width)| (encoded_colour(colour), width)),
-                highlight: style.highlight.map(encoded_colour),
-                inset: style
-                    .inset
-                    .map(|shadow| (encoded_colour(shadow.colour), shadow.blur)),
+        let look = crate::widgets::GlassLook {
+            ground: self.ground,
+            opacity: style.opacity_of(self.surface),
+            radii: if self.own {
+                [self.radius; 4]
+            } else {
+                crate::widgets::pane_radii(bounds, self.radius)
             },
-        );
+            rim: style
+                .rim
+                .map(|(colour, width)| (encoded_colour(colour), width)),
+            highlight: style.highlight.map(encoded_colour),
+            inset: style
+                .inset
+                .map(|shadow| (encoded_colour(shadow.colour), shadow.blur)),
+        };
+        if style.blur == 0.0 {
+            if bounds.width > 0.0 && bounds.height > 0.0 && !look.ground_is_opaque() {
+                let border_radius = look.clamped_border_radius(bounds);
+                let radii = border_radius.into();
+                let window = Rectangle::new(
+                    Point::ORIGIN,
+                    Size::new(
+                        self.pane.blurred.window.0 as f32,
+                        self.pane.blurred.window.1 as f32,
+                    ),
+                );
+                renderer.with_layer(bounds, |renderer| {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds,
+                            border: iced::Border {
+                                radius: border_radius,
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        },
+                        self.window_ground,
+                    );
+                    for art in self.window {
+                        if art.pin.is_some() {
+                            continue;
+                        }
+                        for picture in picture_rectangles(art, window, Vector::new(0.0, 0.0)) {
+                            draw(renderer, art, picture, bounds, 0.0, false, radii);
+                        }
+                    }
+                });
+            }
+            crate::widgets::finish_glass(renderer, bounds, &look);
+        } else {
+            crate::widgets::draw_glass(renderer, bounds, &self.pane.blurred, &look);
+        }
     }
 }
 
@@ -3855,7 +3912,9 @@ pub fn surface<'a>(
         decorated = decorated.push_under(Glass {
             pane,
             surface,
+            window: ctx.themes.art(&ctx.look.theme.id, ArtSurface::Window),
             ground: ctx.look.theme.surface_paint(surface.ground()),
+            window_ground: ctx.look.theme.surface_paint(ArtSurface::Window.ground()),
             own: false,
             radius: corner_radius(ctx, surface),
         });
@@ -3895,7 +3954,9 @@ pub fn pane<'a>(
             Glass {
                 pane: glass,
                 surface,
+                window: ctx.themes.art(&ctx.look.theme.id, ArtSurface::Window),
                 ground: ctx.look.theme.surface_paint(surface.ground()),
+                window_ground: ctx.look.theme.surface_paint(ArtSurface::Window.ground()),
                 own: false,
                 radius,
             },
@@ -3948,7 +4009,9 @@ pub fn glass_under<'a>(
         Glass {
             pane,
             surface,
+            window: ctx.themes.art(&ctx.look.theme.id, ArtSurface::Window),
             ground: ctx.look.theme.surface_paint(surface.ground()),
+            window_ground: ctx.look.theme.surface_paint(ArtSurface::Window.ground()),
             radius,
             own: true,
         }
@@ -4234,6 +4297,88 @@ mod motion_tests {
     // Hurt's deep red flare, at its place.
     fn flare() -> Overlay {
         overlay(OverlayKind::Flare, 0xff9e_263b, 0.1, 260.0)
+    }
+
+    fn layout_layer(fit: Fit, size: Option<(f32, f32)>, position: (f32, f32)) -> ArtLayer {
+        let (width, height) = (100, 50);
+        ArtLayer {
+            handle: iced::advanced::image::Handle::from_rgba(
+                width,
+                height,
+                vec![0; width as usize * height as usize * 4],
+            ),
+            frames: Vec::new(),
+            sheet: None,
+            width,
+            height,
+            layer: yapfast_core::themes::package::art::Layer {
+                source: yapfast_core::themes::package::art::Source::Texture(
+                    yapfast_core::themes::package::art::Texture::Grain,
+                ),
+                fit,
+                position,
+                opacity: 1.0,
+                blend: yapfast_core::themes::package::art::Blend::Normal,
+                blur: 0.0,
+                dim: 0.0,
+                scale: 1.0,
+                colour: 0xffff_ffff,
+                drift: (0.0, 0.0),
+                frames: None,
+                heavy: false,
+                size,
+                reserve: None,
+            },
+            pin: None,
+            corners: Vec::new(),
+            rim: false,
+            rim_radius: 0.0,
+        }
+    }
+
+    #[test]
+    fn picture_rectangles_share_fit_position_and_tile_layout() {
+        let bounds = Rectangle::new(Point::new(10.0, 20.0), Size::new(200.0, 150.0));
+        let drift = Vector::new(3.0, 4.0);
+        let rect = |fit, size, position| {
+            picture_rectangles(&layout_layer(fit, size, position), bounds, drift)
+                .next()
+                .unwrap()
+        };
+
+        assert_eq!(
+            rect(Fit::Contain, None, (0.25, 0.75)),
+            Rectangle::new(Point::new(13.0, 61.5), Size::new(200.0, 100.0))
+        );
+        assert_eq!(
+            rect(Fit::Cover, None, (0.5, 0.5)),
+            Rectangle::new(Point::new(-37.0, 24.0), Size::new(300.0, 150.0))
+        );
+        assert_eq!(
+            rect(Fit::Stretch, None, (0.25, 0.75)),
+            Rectangle::new(Point::new(13.0, 24.0), Size::new(200.0, 150.0))
+        );
+        assert_eq!(
+            rect(Fit::Cover, Some((60.0, 30.0)), (0.25, 0.75)),
+            Rectangle::new(Point::new(48.0, 114.0), Size::new(60.0, 30.0))
+        );
+
+        let tile_layer = layout_layer(Fit::Tile, None, (0.5, 0.5));
+        let mut tiles = picture_rectangles(&tile_layer, bounds, drift);
+        let tile = Size::new(100.0, 50.0);
+        assert_eq!(
+            tiles.next(),
+            Some(Rectangle::new(Point::new(3.0, 4.0), tile))
+        );
+        assert_eq!(
+            tiles.next(),
+            Some(Rectangle::new(Point::new(103.0, 4.0), tile))
+        );
+        assert_eq!(
+            tiles.nth(2),
+            Some(Rectangle::new(Point::new(3.0, 54.0), tile))
+        );
+        assert_eq!(tiles.count(), 15);
     }
 
     #[test]

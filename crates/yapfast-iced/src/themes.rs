@@ -397,12 +397,12 @@ pub struct ArtLayer {
 
 #[derive(Clone)]
 pub struct GlassPane {
-    /// The reduced, preblurred window art.
+    /// The reduced, preblurred window art when a copy is needed.
     pub blurred: yapfast_iced_kit::widgets::BlurredWindow,
     pub style: art::Glass,
     grounds: HashMap<ArtSurface, u32>,
-    /// The window art decoded, blurred, blended and dimmed once, which a
-    /// resize bakes again from without reading or decoding anything.
+    /// The window art for a backing, decoded, blended and dimmed once, which
+    /// a resize bakes again from without reading or decoding anything.
     source: Arc<GlassSource>,
 }
 
@@ -410,6 +410,7 @@ pub struct GlassPane {
 pub struct GlassSource {
     ground: [u8; 3],
     blur: f32,
+    bakes: bool,
     layers: Vec<GlassLayer>,
 }
 
@@ -1779,11 +1780,14 @@ impl Themes {
             let Some(pane) = &mut installed.art.glass else {
                 continue;
             };
-            // The blur there is shows stretched until the new one is baked.
+            let bakes = pane.source.bakes;
+            // Keep the old backing stretched until a new one is baked.
             pane.blurred = pane.blurred.stretched_to(glass_window(window));
-            installed.metrics.tooltip = tooltip_surface(&installed.art);
-            installed.metrics_changed();
-            changed = true;
+            if bakes {
+                installed.metrics.tooltip = tooltip_surface(&installed.art);
+                installed.metrics_changed();
+                changed = true;
+            }
         }
         if changed {
             self.glass_generation.fetch_add(1, Ordering::Relaxed);
@@ -1791,9 +1795,8 @@ impl Themes {
         changed
     }
 
-    /// What the last resize asks baked: each loaded glass theme's art at
-    /// the window's size, with the generation that asks and the counter a
-    /// later resize moves on. Nothing is read from disk.
+    /// What the last resize asks baked: each loaded theme that needs a
+    /// backing, at the window's size. Nothing is read from disk.
     pub fn glass_jobs(
         &mut self,
     ) -> Option<(Vec<GlassJob>, u64, Arc<std::sync::atomic::AtomicU64>)> {
@@ -1802,6 +1805,9 @@ impl Themes {
             .packages_mut()
             .filter_map(|installed| {
                 let pane = installed.art.glass.as_ref()?;
+                if !pane.source.bakes {
+                    return None;
+                }
                 Some(GlassJob {
                     id: installed.id.clone(),
                     source: pane.source.clone(),
@@ -3163,7 +3169,7 @@ fn glass_pane(
     }
 }
 
-/// Reads, decodes, blurs, blends and dims the window art once, and reduces
+/// Reads, decodes, blends and dims window art for a backing, and reduces
 /// each layer as far as any window size allows.
 fn glass_source(
     folder: &Path,
@@ -3171,12 +3177,21 @@ fn glass_source(
     palette: &palette::Theme,
     style: &art::Glass,
 ) -> GlassSource {
+    let ground = surface_ground(resolved, palette, ArtSurface::Window);
+    let [_, red, green, blue] = ground.to_be_bytes();
+    let bakes = glass_backing_needed(style);
+    if !bakes {
+        return GlassSource {
+            ground: [red, green, blue],
+            blur: style.blur,
+            bakes,
+            layers: Vec::new(),
+        };
+    }
     const SHRINK: u32 = yapfast_core::themes::check::art::GLASS_SHRINK;
     // A reduced canvas for a 4K window is 960 wide; a fitted layer kept at
     // this size serves any window without decoding again.
     const FIT_MOST: u32 = 1024;
-    let ground = surface_ground(resolved, palette, ArtSurface::Window);
-    let [_, red, green, blue] = ground.to_be_bytes();
     let filter = image::imageops::FilterType::Triangle;
     let mut layers = Vec::new();
     for layer in resolved
@@ -3236,8 +3251,13 @@ fn glass_source(
     GlassSource {
         ground: [red, green, blue],
         blur: style.blur,
+        bakes,
         layers,
     }
+}
+
+fn glass_backing_needed(style: &art::Glass) -> bool {
+    style.blur > 0.0 || style.surfaces.contains(&ArtSurface::Tooltip)
 }
 
 /// Lays `source` out for a window of `window` and blurs it: a small canvas,
@@ -3246,8 +3266,11 @@ fn bake_glass(
     source: &GlassSource,
     window: (u32, u32),
 ) -> yapfast_iced_kit::widgets::BlurredWindow {
-    const SHRINK: u32 = yapfast_core::themes::check::art::GLASS_SHRINK;
     let window = glass_window(window);
+    if !source.bakes {
+        return yapfast_iced_kit::widgets::BlurredWindow::new(0, 0, Vec::new(), window);
+    }
+    const SHRINK: u32 = yapfast_core::themes::check::art::GLASS_SHRINK;
     let size = ((window.0 / SHRINK).max(64), (window.1 / SHRINK).max(48));
     let [red, green, blue] = source.ground;
     let mut canvas =
@@ -3289,6 +3312,48 @@ fn bake_glass(
     let mut pixels = canvas.into_raw();
     crate::paint::to_native(&mut pixels);
     yapfast_iced_kit::widgets::BlurredWindow::new(width, height, pixels, window)
+}
+
+#[cfg(test)]
+mod glass_backing_tests {
+    use super::*;
+
+    fn glass(surfaces: &[ArtSurface]) -> art::Glass {
+        art::Glass {
+            surfaces: surfaces.to_vec(),
+            blur: 0.0,
+            opacity: 0.5,
+            opacities: Default::default(),
+            highlight: None,
+            inset: None,
+            gap: 0.0,
+            radius: 0.0,
+            rim: None,
+        }
+    }
+
+    #[test]
+    fn zero_blur_without_tooltips_keeps_no_backing() {
+        let style = glass(&[ArtSurface::Chat]);
+        let source = glass_source(Path::new("."), &Resolved::default(), &palette::YAP, &style);
+        assert!(!source.bakes);
+        assert!(source.layers.is_empty());
+        let blurred = bake_glass(&source, (960, 540));
+        assert_eq!(blurred.window, (960, 540));
+        assert!(
+            blurred
+                .under(iced::Rectangle::new(
+                    iced::Point::ORIGIN,
+                    iced::Size::new(960.0, 540.0),
+                ))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn zero_blur_tooltips_keep_the_backing() {
+        assert!(glass_backing_needed(&glass(&[ArtSurface::Tooltip])));
+    }
 }
 
 fn sounds(

@@ -475,7 +475,11 @@ pub fn memory(variant: &Resolved, files: &Files) -> u64 {
             Source::Texture(_) => u64::from(TEXTURE_SIDE * TEXTURE_SIDE * 4),
         };
     }
-    if art.glass.is_some() {
+    if art
+        .glass
+        .as_ref()
+        .is_some_and(|glass| glass.blur > 0.0 || glass.surfaces.contains(&ArtSurface::Tooltip))
+    {
         total += u64::from(DISPLAY.0 / GLASS_SHRINK) * u64::from(DISPLAY.1 / GLASS_SHRINK) * 4;
     }
     for particles in &art.particles {
@@ -517,4 +521,41 @@ pub fn bake_key(layer: &Layer, ground: Option<&str>) -> String {
         layer.dim,
         layer.blend.name(),
     )
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::*;
+    use crate::themes::package::art::Glass;
+
+    fn glass(blur: f32, surfaces: &[ArtSurface]) -> Glass {
+        Glass {
+            surfaces: surfaces.to_vec(),
+            blur,
+            opacity: 0.5,
+            opacities: Default::default(),
+            highlight: None,
+            inset: None,
+            gap: 0.0,
+            radius: 0.0,
+            rim: None,
+        }
+    }
+
+    #[test]
+    fn memory_counts_only_glass_backings_that_are_baked() {
+        let files = Files::default();
+        let mut variant = Resolved::default();
+        let without_glass = memory(&variant, &files);
+        let canvas = u64::from(DISPLAY.0 / GLASS_SHRINK) * u64::from(DISPLAY.1 / GLASS_SHRINK) * 4;
+
+        variant.art.glass = Some(glass(0.0, &[ArtSurface::Chat]));
+        assert_eq!(memory(&variant, &files), without_glass);
+
+        variant.art.glass = Some(glass(8.0, &[ArtSurface::Chat]));
+        assert_eq!(memory(&variant, &files), without_glass + canvas);
+
+        variant.art.glass = Some(glass(0.0, &[ArtSurface::Tooltip]));
+        assert_eq!(memory(&variant, &files), without_glass + canvas);
+    }
 }
