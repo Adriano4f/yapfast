@@ -64,12 +64,12 @@ pub fn action<'a, M: Clone + 'a>(
                 ..theme.accent
             },
             theme.accent,
-            theme.accent_hover,
+            theme.state_fill(theme.accent, theme.accent_hover),
         ),
         Kind::Plain => (
             theme.raised,
             theme.button_default,
-            theme.button_default_hover,
+            theme.state_fill(theme.button_default, theme.button_default_hover),
         ),
         Kind::Ghost => (Color::TRANSPARENT, Color::TRANSPARENT, theme.wash(0.08)),
         Kind::Danger => (theme.raised, theme.danger, theme.danger_hover),
@@ -2337,6 +2337,43 @@ impl<M> iced::advanced::Widget<M, iced::Theme, iced::Renderer> for TooltipGlassW
 #[cfg(test)]
 mod tests {
     use super::{CHOICE_GAP, CHOICE_PAD, choice_lines, choice_portion, choice_words};
+
+    #[test]
+    fn filled_button_state_tints_keep_the_face_and_ink() {
+        use super::{Kind, action};
+        use crate::theme::{Metrics, Theme};
+        use iced::Color;
+        use std::sync::Arc;
+
+        let tint = Color::from_rgba(1.0, 0.0, 0.0, 0.5);
+        let mut theme = Theme::new("test", true);
+        theme.accent = Color::BLACK;
+        theme.button_default = Color::BLACK;
+        theme.accent_hover = tint;
+        theme.button_default_hover = tint;
+        for kind in [Kind::Primary, Kind::Plain] {
+            assert_eq!(
+                action(&theme, "Apply", kind, Some(())).faces.ground[1],
+                tint
+            );
+        }
+
+        let theme = theme.with_metrics(Arc::new(Metrics {
+            state_tints: true,
+            ..Metrics::default()
+        }));
+        for kind in [Kind::Primary, Kind::Plain] {
+            let faces = action(&theme, "Apply", kind, Some(())).faces;
+            assert_eq!(faces.ground, [Color::BLACK, Color::from_rgb(0.5, 0.0, 0.0)]);
+            assert_eq!(faces.ink[0], faces.ink[1]);
+        }
+        assert_eq!(
+            action(&theme, "Delete", Kind::Danger, Some(()))
+                .faces
+                .ground[1],
+            theme.danger_hover
+        );
+    }
 
     /// The lines `names` take in `widest`, after checking they keep the
     /// options in order and give each option a share that holds its words.

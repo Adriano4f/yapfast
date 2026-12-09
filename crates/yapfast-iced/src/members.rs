@@ -2360,10 +2360,19 @@ impl<'a> View<'a> {
         } else {
             iced::Shadow::default()
         };
+        let rest = if outlined {
+            theme.raised
+        } else {
+            Color::TRANSPARENT
+        };
         let ground = if selected {
-            Some(theme.token_colour("row-selected", theme.active).into())
+            Some(
+                theme
+                    .state_fill(rest, theme.token_colour("row-selected", theme.active))
+                    .into(),
+            )
         } else if pointed {
-            Some(theme.hover.into())
+            Some(theme.state_fill(rest, theme.hover).into())
         } else if outlined {
             Some(theme.raised.into())
         } else {
@@ -3093,12 +3102,24 @@ impl<'a> View<'a> {
                             if selected_decorated {
                                 Color::TRANSPARENT
                             } else {
-                                theme.token_colour("row-selected", MEMBER_OPEN)
+                                let fallback = if theme.state_tints() {
+                                    theme.active
+                                } else {
+                                    MEMBER_OPEN
+                                };
+                                theme.token_colour("row-selected", fallback)
                             }
                             .into()
                         })
                     } else {
-                        pointed.then(|| MEMBER_HOVER.into())
+                        pointed.then(|| {
+                            if theme.state_tints() && frame.is_none() {
+                                theme.hover
+                            } else {
+                                MEMBER_HOVER
+                            }
+                            .into()
+                        })
                     },
                     border,
                     shadow,

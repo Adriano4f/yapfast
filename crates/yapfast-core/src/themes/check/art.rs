@@ -338,6 +338,23 @@ pub fn readable(variant: &Resolved, files: &Files) -> (Vec<String>, Vec<String>)
             }
         }
     }
+    if variant.state_tints
+        && let Some(ink) = shown(variant, "row-selected-text")
+        && let Some(tint) = shown(variant, "row-selected")
+    {
+        for surface in [ArtSurface::Sidebar, ArtSurface::Members] {
+            if let Some(colours) = composite(variant, files, surface, &mut sampled) {
+                let average = super::laid_over(tint, mean(&colours));
+                let on_average = contrast(ink, average);
+                if on_average < READABLE - 0.005 {
+                    errors.push(format!(
+                        "row-selected-text on the {} art contrasts {on_average:.1}:1 with the selection tint, under {READABLE:.1}:1; dim the art or change the colours",
+                        surface.name()
+                    ));
+                }
+            }
+        }
+    }
     bubbles(variant, files, &mut sampled, &mut errors, &mut warnings);
     (errors, warnings)
 }

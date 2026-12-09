@@ -996,6 +996,7 @@ pub struct TextEffect {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Resolved {
     pub dark: bool,
+    pub state_tints: bool,
     /// The built-in theme whose colours stand in for those this one doesn't
     /// set.
     pub base: String,
@@ -1144,7 +1145,7 @@ const TOP_KEYS: [&str; 17] = [
 ];
 
 /// The layers, at the top level or in a variant.
-const LAYER_KEYS: [&str; 14] = [
+const LAYER_KEYS: [&str; 15] = [
     "art",
     "chrome",
     "content",
@@ -1159,6 +1160,7 @@ const LAYER_KEYS: [&str; 14] = [
     "sounds",
     "icons",
     "window",
+    "state_tints",
 ];
 
 /// A layer older themes may carry that Yapfast no longer draws: custom
@@ -1522,6 +1524,11 @@ impl Package {
             };
             if let Some(colours) = layers.get("colours") {
                 read_colours(colours, &place("colours"), &mut resolved.colours, notes)?;
+            }
+            if let Some(value) = layers.get("state_tints") {
+                resolved.state_tints = value.as_bool().ok_or_else(|| {
+                    Error(format!("\"{}\" is true or false", place("state_tints")))
+                })?;
             }
             if let Some(shape) = layers.get("shape") {
                 read_shapes(

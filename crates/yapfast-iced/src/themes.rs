@@ -3581,6 +3581,7 @@ fn metrics(
         .collect();
     yapfast_iced_kit::theme::Metrics {
         paints,
+        state_tints: resolved.state_tints,
         decorations,
         shapes,
         outlines,

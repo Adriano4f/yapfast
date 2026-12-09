@@ -29,7 +29,11 @@ impl<'a> super::View<'a> {
         let pointed = self.cx.pointed.side.as_deref() == Some(room.id.as_str());
         let (ink, opacity) = self.row_ink(room, pointed);
         let row_ground = if room.selected {
-            theme.active
+            if theme.state_tints() {
+                theme.token_colour("row-selected", theme.active)
+            } else {
+                theme.active
+            }
         } else if pointed {
             theme.hover
         } else {

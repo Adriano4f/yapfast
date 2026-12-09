@@ -91,6 +91,19 @@ An entry whose stored manifest is missing, changed or otherwise refused by
 the core remains visible under **Themes that couldn't be opened**, together
 with the verification error; it is never silently treated as uninstalled.
 
+Set `"state_tints": true` at the top of `theme.json` or in a variant to
+lay translucent state colours over their resting grounds rather than using
+them as replacement fills. Plain and primary action buttons use
+`button-default-hover` and `accent-hover` over their resting fills. DM and
+member rows can use `hover` and `row-selected` (falling back to `active`)
+over their normal pane or tile. Channels and ordinary message rows already
+draw their row colours over the pane; they can use translucent `hover`,
+`row-hover` and `row-selected` as before. For example, `#62b7ab1a` adds a
+10% teal hover tint and `#62b7ab38` adds a 22% selection tint. The checker
+reads the selected text over the tint and its ground, including sampled
+sidebar and member art. Themes that omit the switch or set it to `false`
+keep their existing fills.
+
 The page also keeps `theme_performance` (`full`, `balanced`, or `light`) and
 `reduce_motion` in `layout.json`. Balanced is the default. These settings are
 shared by installed themes; Light still permits colours, fonts, shapes and

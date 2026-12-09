@@ -19,6 +19,7 @@ pub struct Metrics {
     /// changing its public shape. This includes the theme's extra colours
     /// and the six surface brushes when they are gradients.
     pub paints: HashMap<String, Background>,
+    pub state_tints: bool,
     /// Surfaces whose package has art or glass. The kit does not own those
     /// images, but it uses this flag to leave the app-side decoration's
     /// ground visible instead of covering it with Wired's fallback solid.
@@ -797,6 +798,26 @@ impl Theme {
         match self.package_paint(token) {
             Some(Background::Color(colour)) => Some(colour),
             _ => None,
+        }
+    }
+
+    pub fn state_tints(&self) -> bool {
+        self.metrics().is_some_and(|metrics| metrics.state_tints)
+    }
+
+    /// A state colour either replaces its ground or tints it.
+    pub fn state_fill(&self, ground: Color, state: Color) -> Color {
+        if !self.state_tints() || ground.a == 0.0 || state.a == 1.0 {
+            return state;
+        }
+        let under = ground.a * (1.0 - state.a);
+        let a = state.a + under;
+        let blend = |base: f32, tint: f32| (base * under + tint * state.a) / a;
+        Color {
+            r: blend(ground.r, state.r),
+            g: blend(ground.g, state.g),
+            b: blend(ground.b, state.b),
+            a,
         }
     }
 

@@ -849,6 +849,16 @@ pub fn unreadable(variant: &Resolved) -> Vec<String> {
                 .zip(own_colour(surface))
                 .map_or(READABLE, |(front, back)| contrast(front, back));
             let needed = READABLE.min(own) - 0.005;
+            let backs = if variant.state_tints && surface == "row-selected" {
+                ["sidebar", "members"]
+                    .into_iter()
+                    .filter_map(shown)
+                    .flatten()
+                    .flat_map(|ground| backs.iter().map(move |&tint| laid_over(tint, ground)))
+                    .collect()
+            } else {
+                backs
+            };
             let worst = fronts
                 .iter()
                 .flat_map(|front| backs.iter().map(move |back| contrast(*front, *back)))
@@ -861,6 +871,26 @@ pub fn unreadable(variant: &Resolved) -> Vec<String> {
                 if !refused.contains(&sentence) {
                     refused.push(sentence);
                 }
+            }
+        }
+    }
+    if variant.state_tints {
+        for (ink_token, ground_token, hover_token) in [
+            ("text", "button-default", "button-default-hover"),
+            ("on-accent", "accent", "accent-hover"),
+        ] {
+            let (Some(ink), Some(ground), Some(hover)) =
+                (shown(ink_token), shown(ground_token), shown(hover_token))
+            else {
+                continue;
+            };
+            let (ink, ground, hover) = (ink[0], ground[0], hover[0]);
+            let needed = contrast(ink, ground).min(READABLE);
+            let shown = contrast(ink, laid_over(hover, ground));
+            if shown < needed - 0.005 {
+                refused.push(format!(
+                    "{ink_token} on {hover_token} contrasts {shown:.1}:1, under {needed:.1}:1; text has to stay readable"
+                ));
             }
         }
     }
@@ -1842,6 +1872,69 @@ mod tests {
         let reason = report.reason().unwrap();
         assert!(reason.starts_with("text on chat"), "{reason}");
         assert!(reason.contains("4.5:1"), "{reason}");
+    }
+
+    #[test]
+    fn state_tints_check_selected_text_on_the_composited_ground() {
+        let manifest = PLUM.replace(
+            r##""colours": { "chat": "#2a1a3a" }"##,
+            r##""colours": { "row-selected": "#ffffff1a", "row-selected-text": "#ffffff" }"##,
+        );
+        let legacy = check(&files(&manifest), Strictness::Install);
+        assert!(
+            legacy
+                .errors
+                .iter()
+                .any(|error| error.starts_with("row-selected-text on row-selected"))
+        );
+
+        let opted_in = manifest.replace(r#""variants""#, r#""state_tints": true, "variants""#);
+        let report = check(&files(&opted_in), Strictness::Install);
+        assert!(report.passed(), "{:?}", report.errors);
+
+        let overridden =
+            opted_in.replace(r#""base": "yap""#, r#""base": "yap", "state_tints": false"#);
+        assert!(!check(&files(&overridden), Strictness::Install).passed());
+
+        let bright = opted_in.replace("#ffffff1a", "#ffffffc0");
+        let report = check(&files(&bright), Strictness::Install);
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| error.starts_with("row-selected-text on row-selected"))
+        );
+    }
+
+    #[test]
+    fn state_tints_check_selected_text_over_glass_art() {
+        let manifest = PLUM.replace(
+            r#""variants""#,
+            r##""state_tints": true,
+            "colours": { "row-selected": "#ffffff48", "row-selected-text": "#ffffff" },
+            "art": {
+                "surfaces": { "window": { "image": "art/picture.png" } },
+                "glass": { "surfaces": ["sidebar"], "blur": 0, "opacity": 0.3 }
+            }, "variants""##,
+        );
+        let check_picture = |grey| {
+            let mut png = Vec::new();
+            image::RgbaImage::from_pixel(8, 8, image::Rgba([grey, grey, grey, 255]))
+                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .unwrap();
+            let mut package = files(&manifest);
+            package.files.insert(PathBuf::from("art/picture.png"), png);
+            check(&package, Strictness::Install)
+        };
+        let dark = check_picture(16);
+        assert!(dark.passed(), "{:?}", dark.errors);
+        let bright = check_picture(150);
+        assert!(
+            bright
+                .errors
+                .iter()
+                .any(|error| error.starts_with("row-selected-text on the sidebar art"))
+        );
     }
 
     #[test]
