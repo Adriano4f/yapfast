@@ -301,7 +301,8 @@ applications). On Windows that means Yapfast's own process tree: another
 Discord client's call is shared, since only its own processes can be left out
 there. On Linux, PulseAudio or PipeWire's
 PulseAudio server monitors each application's playback stream on its own
-(`pa_stream_set_monitor_stream`, as pavucontrol's level meters do), and
+(`pa_stream_set_monitor_stream`, as pavucontrol's level meters do). Playback
+streams without a sink or a sink monitor are ignored, and
 streams from Yapfast's processes are skipped by process id. So are other Discord
 clients' (Discord, Vesktop, Equibop, WebCord, Legcord, ArmCord, by application
 name or program): with one of them in the call too, its sound echoed the call

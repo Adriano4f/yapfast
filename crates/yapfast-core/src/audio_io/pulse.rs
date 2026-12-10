@@ -312,11 +312,11 @@ mod others {
         callbacks::ListResult,
         context::{
             self, Context, FlagSet as ContextFlags,
-            introspect::SinkInputInfo,
             subscribe::{Facility, InterestMaskSet, Operation},
         },
-        def::BufferAttr,
+        def::{BufferAttr, INVALID_INDEX},
         mainloop::standard::{IterateResult, Mainloop},
+        proplist::Proplist,
         sample::{Format as PulseFormat, Spec},
         stream::{FlagSet as StreamFlags, PeekResult, Stream},
         time::MicroSeconds,
@@ -423,7 +423,12 @@ mod others {
             .introspect()
             .get_sink_input_info_list(move |result| {
                 if let ListResult::Item(info) = result {
-                    found.borrow_mut().push(found_change(info, skip));
+                    found.borrow_mut().push(found_change(
+                        info.index,
+                        info.sink,
+                        &info.proplist,
+                        skip,
+                    ));
                 }
             });
         let _ = ready.send(Ok(()));
@@ -452,7 +457,12 @@ mod others {
                             .introspect()
                             .get_sink_input_info(input, move |result| {
                                 if let ListResult::Item(info) = result {
-                                    found.borrow_mut().push(found_change(info, skip));
+                                    found.borrow_mut().push(found_change(
+                                        info.index,
+                                        info.sink,
+                                        &info.proplist,
+                                        skip,
+                                    ));
                                 }
                             });
                     }
@@ -465,8 +475,11 @@ mod others {
                         if skipped || process.is_some_and(|process| excluded.contains(&process)) {
                             continue;
                         }
-                        if streams.get(&input).is_some_and(|(on, _)| *on == sink) {
-                            continue;
+                        if let Some((on, _)) = streams.get(&input) {
+                            if *on == sink {
+                                continue;
+                            }
+                            forget(&mut streams, &heard, input);
                         }
                         let found = changes.clone();
                         context
@@ -490,6 +503,10 @@ mod others {
                         source,
                     } => {
                         forget(&mut streams, &heard, input);
+                        if source == INVALID_INDEX {
+                            tracing::debug!(input, sink, "skipping playback without a monitor");
+                            continue;
+                        }
                         match monitor(&mut context.borrow_mut(), &heard, input, process, source) {
                             Ok(stream) => {
                                 streams.insert(input, (sink, stream));
@@ -513,17 +530,20 @@ mod others {
         Ok(())
     }
 
-    fn found_change(info: &SinkInputInfo<'_>, skip: fn(&str) -> bool) -> Change {
+    fn found_change(input: u32, sink: u32, props: &Proplist, skip: fn(&str) -> bool) -> Change {
+        if sink == INVALID_INDEX {
+            tracing::debug!(input, "skipping playback without a sink");
+            return Change::Gone(input);
+        }
         Change::Found {
-            input: info.index,
-            sink: info.sink,
-            process: info
-                .proplist
+            input,
+            sink,
+            process: props
                 .get_str("application.process.id")
                 .and_then(|process| process.parse().ok()),
             skipped: ["application.name", "application.process.binary"]
                 .into_iter()
-                .filter_map(|key| info.proplist.get_str(key))
+                .filter_map(|key| props.get_str(key))
                 .any(|name| skip(&name)),
         }
     }
@@ -625,5 +645,28 @@ mod others {
             let _ = stream.disconnect();
         }
         (heard.borrow_mut())(Heard::Stopped { source: input });
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn sinkless_playback_is_not_looked_up_for_stream_audio() {
+            let props = Proplist::new().unwrap();
+            assert!(matches!(
+                found_change(45, INVALID_INDEX, &props, |_| false),
+                Change::Gone(45)
+            ));
+            assert!(matches!(
+                found_change(45, 0, &props, |_| false),
+                Change::Found {
+                    input: 45,
+                    sink: 0,
+                    skipped: false,
+                    ..
+                }
+            ));
+        }
     }
 }
